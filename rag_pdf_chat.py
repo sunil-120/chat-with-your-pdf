@@ -12,6 +12,8 @@ DB_DIR = "chroma_db"
 EMBED_MODEL = "gemini-embedding-001"  
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
+USE_MMR = False   # similarity worked better than mmr on our test questions
+TOP_K = 4
 
 _ = load_dotenv(find_dotenv())
 API_KEY = os.environ["GEMINI_API_KEY"]
@@ -50,10 +52,40 @@ def build_or_load_vectordb():
                 print(f"  Error: {e}\n  Retrying in 20s...")
                 time.sleep(20)
         print(f"  Stored {min(i + batch_size, len(chunks))}/{len(chunks)} chunks")
-        time.sleep(1)                         # small pause between batches
+        time.sleep(1)                         
     return vectordb
 
 
+def show_chunks(label, docs):
+    print(f"\n--- {label} ---")
+    for i, d in enumerate(docs, 1):
+        page = d.metadata.get("page", "?")
+        page = page + 1 if isinstance(page, int) else page   # pages start at 0
+        print(f"[{i}] page {page}: {d.page_content[:200]!r}")
+
+
 if __name__ == "__main__":
+    
     vectordb = build_or_load_vectordb()
     print("Chunks in the DB:", vectordb._collection.count())
+
+    if USE_MMR:
+        retriever = vectordb.as_retriever(
+            search_type="mmr",
+            search_kwargs={"k": TOP_K, "fetch_k": 10, "lambda_mult": 0.8},
+        )
+        label = "MMR retriever"
+    else:
+        retriever = vectordb.as_retriever(search_kwargs={"k": TOP_K})
+        label = "Similarity retriever"
+
+    print(f"\nUsing: {label} (k={TOP_K})")
+    print("Ask questions about your PDF. Type 'quit' to exit.")
+
+    while True:
+        question = input("\nQuestion: ").strip()
+        if not question:
+            continue
+        if question.lower() == "quit":
+            break
+        show_chunks(label, retriever.invoke(question))
